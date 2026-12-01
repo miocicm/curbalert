@@ -1,0 +1,69 @@
+package com.curbalert.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import com.curbalert.app.data.PlaceIcon
+
+/** Draws game-style map markers: emoji on a colored badge with the place name underneath. */
+object MapIcons {
+    private val cache = HashMap<String, Drawable>()
+
+    /** Vertical anchor (0..1) of the badge center, for Marker.setAnchor. */
+    var lastAnchorV = 0.5f
+        private set
+
+    fun place(ctx: Context, icon: PlaceIcon, name: String): Pair<Drawable, Float> {
+        val d = ctx.resources.displayMetrics.density
+        val key = "${icon.key}|$name|$d"
+        val radius = 20f * d
+        val labelSize = 12f * d
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = labelSize; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
+        }
+        val textW = label.measureText(name)
+        val w = maxOf(radius * 2 + 8 * d, textW + 12 * d)
+        val h = radius * 2 + 6 * d + labelSize + 8 * d
+        val cx = w / 2; val cy = radius + 3 * d
+        val anchor = cy / h
+        cache[key]?.let { return it to anchor }
+
+        val bmp = Bitmap.createBitmap(w.toInt(), h.toInt(), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        // shadow-ish ring, white border, colored badge
+        c.drawCircle(cx, cy + 1.5f * d, radius + 2f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55000000 })
+        c.drawCircle(cx, cy, radius + 2f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        c.drawCircle(cx, cy, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = icon.color })
+        // emoji
+        val emoji = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = radius * 1.1f; textAlign = Paint.Align.CENTER }
+        val fm = emoji.fontMetrics
+        c.drawText(icon.emoji, cx, cy - (fm.ascent + fm.descent) / 2, emoji)
+        // name with white halo
+        val ty = cy + radius + 4 * d + labelSize
+        c.drawText(name, cx, ty, Paint(label).apply {
+            style = Paint.Style.STROKE; strokeWidth = 4f * d; color = Color.WHITE
+        })
+        c.drawText(name, cx, ty, Paint(label).apply { color = 0xFF212121.toInt() })
+
+        val dr = BitmapDrawable(ctx.resources, bmp)
+        cache[key] = dr
+        return dr to anchor
+    }
+
+    /** Small red pin used for search results. */
+    fun searchPin(ctx: Context): Drawable {
+        val d = ctx.resources.displayMetrics.density
+        cache["search|$d"]?.let { return it }
+        val s = (28 * d).toInt()
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawCircle(s / 2f, s / 2f, s / 2f - 1, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        c.drawCircle(s / 2f, s / 2f, s / 2f - 4 * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD32F2F.toInt() })
+        return BitmapDrawable(ctx.resources, bmp).also { cache["search|$d"] = it }
+    }
+}

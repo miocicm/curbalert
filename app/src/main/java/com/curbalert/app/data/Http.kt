@@ -34,4 +34,6 @@ object Http {
     }
 
     fun json(url: String): JSONObject = JSONObject(get(url))
+
+    fun text(url: String): String = get(url)
 }

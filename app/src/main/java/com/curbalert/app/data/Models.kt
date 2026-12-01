@@ -49,7 +49,30 @@ data class TempRestriction(
     val approximate: Boolean,
 )
 
+data class LatLon(val lat: Double, val lon: Double)
+
+/** Street-cleaning rules for one side (curb) of a block. */
+data class SideRules(
+    val side: String,              // "N", "S", "E", "W"
+    val rules: List<CleaningRule>,
+    val signPoints: List<LatLon>,  // where the broom signs physically stand (along that curb)
+)
+
+/** Everything about one block: tapped on the map or where the car is parked. */
+data class BlockInfo(
+    val street: String,            // "83 Street"
+    val fromStreet: String,        // "37 Avenue"
+    val toStreet: String,          // "35 Avenue"
+    val sides: List<SideRules>,    // empty = no street cleaning on this block
+    val restrictions: List<TempRestriction>,
+    val closureLines: List<List<LatLon>>, // red lines/dots to draw for closures
+    val runsNorthSouth: Boolean,   // for the diagram orientation
+    val fromEnd: LatLon?,          // approximate ends of the block for the diagram labels
+    val toEnd: LatLon?,
+)
+
 data class SpotReport(
+    val block: BlockInfo?,
     val cleaning: List<CleaningRule>,
     val restrictions: List<TempRestriction>,
     val carStreet: String?,

@@ -25,6 +25,21 @@ object StatePlane {
     private val BIG_F = m(P1) / (N * t(P1).pow(N))
     private val R0 = A * BIG_F * t(P0).pow(N)
 
+    /** Inverse: (x, y) feet -> (lat, lon). */
+    fun toLatLon(xFt: Double, yFt: Double): Pair<Double, Double> {
+        val xm = (xFt - FALSE_EASTING_FT) * FT
+        val ym = R0 - yFt * FT
+        val r = sign(N) * sqrt(xm * xm + ym * ym)
+        val t = (r / (A * BIG_F)).pow(1 / N)
+        val theta = atan2(xm, ym)
+        val lon = theta / N + L0
+        var phi = PI / 2 - 2 * atan(t)
+        repeat(6) {
+            phi = PI / 2 - 2 * atan(t * ((1 - E * sin(phi)) / (1 + E * sin(phi))).pow(E / 2))
+        }
+        return Math.toDegrees(phi) to Math.toDegrees(lon)
+    }
+
     /** Returns (x, y) in feet. */
     fun fromLatLon(lat: Double, lon: Double): Pair<Double, Double> {
         val r = A * BIG_F * t(Math.toRadians(lat)).pow(N)

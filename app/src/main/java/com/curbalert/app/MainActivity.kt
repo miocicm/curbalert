@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
-import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -273,13 +272,22 @@ fun AppScreen() {
                     if (locating) return@SmallFloatingActionButton
                     locating = true
                     scope.launch {
-                        val loc = currentLocation(ctx)
+                        // 1) jump right away to the cached position
+                        val quick = quickLocation(ctx)
+                        if (quick != null) {
+                            val p = GeoPoint(quick.latitude, quick.longitude)
+                            myLocation = p; goTo(p, 18.0)
+                        }
+                        // 2) refine to a precise fix and slide the dot there
+                        val precise = currentLocation(ctx)
                         locating = false
-                        if (loc == null) error = "No GPS fix. Check that location is on and allowed for CurbAlert."
-                        else {
-                            val p = GeoPoint(loc.latitude, loc.longitude)
+                        if (precise != null) {
+                            val p = GeoPoint(precise.latitude, precise.longitude)
+                            val moved = quick == null || Streets.metersBetween(quick.latitude, quick.longitude, p.latitude, p.longitude) > 15
                             myLocation = p
-                            goTo(p, 18.0)
+                            if (moved) goTo(p, 18.0)
+                        } else if (quick == null) {
+                            error = "No location fix. Check that location is on and allowed for CurbAlert."
                         }
                     }
                 },
@@ -971,22 +979,33 @@ private fun Color.toArgbInt(): Int = android.graphics.Color.argb(
     (alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt(),
 )
 
+private fun hasLocationPermission(ctx: Context) =
+    ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+/** Instant: the phone's cached position (Wi-Fi / cell / other apps' GPS), via Google fused location. */
+@SuppressLint("MissingPermission")
+private suspend fun quickLocation(ctx: Context): Location? {
+    if (!hasLocationPermission(ctx)) return null
+    val fused = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(ctx)
+    return suspendCancellableCoroutine { cont ->
+        fused.lastLocation.addOnSuccessListener { cont.resume(it) }.addOnFailureListener { cont.resume(null) }
+    }
+}
+
+/** Precise fix (usually 1–5 s with fused location), falling back to the cached one after 15 s. */
 @SuppressLint("MissingPermission")
 private suspend fun currentLocation(ctx: Context): Location? {
-    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
-        ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
-    ) return null
-    val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-    val provider = when {
-        lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-        lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-        else -> return null
-    }
-    if (Build.VERSION.SDK_INT >= 30) {
-        val fresh = suspendCancellableCoroutine<Location?> { cont ->
-            lm.getCurrentLocation(provider, null, ContextCompat.getMainExecutor(ctx)) { cont.resume(it) }
+    if (!hasLocationPermission(ctx)) return null
+    val fused = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(ctx)
+    val cts = com.google.android.gms.tasks.CancellationTokenSource()
+    val fresh = kotlinx.coroutines.withTimeoutOrNull(15_000) {
+        suspendCancellableCoroutine<Location?> { cont ->
+            fused.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, cts.token)
+                .addOnSuccessListener { cont.resume(it) }
+                .addOnFailureListener { cont.resume(null) }
+            cont.invokeOnCancellation { cts.cancel() }
         }
-        if (fresh != null) return fresh
     }
-    return lm.getLastKnownLocation(provider)
+    return fresh ?: quickLocation(ctx)
 }

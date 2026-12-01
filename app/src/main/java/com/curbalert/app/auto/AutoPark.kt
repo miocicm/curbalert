@@ -3,7 +3,10 @@ package com.curbalert.app.auto
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -38,18 +41,39 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.time.format.DateTimeFormatter
 import kotlin.coroutines.resume
 
-/** Phone disconnected from a Bluetooth device. If it's the car, save the parking spot. */
+/**
+ * Bluetooth connection changes. Listens to three signals because cars differ:
+ *  - ACL_CONNECTED / ACL_DISCONNECTED (low-level link)
+ *  - Headset (hands-free calling) profile state — older cars like a 2012 Accord mainly use this
+ *  - A2DP (music) profile state
+ * Any "disconnected" from the chosen car triggers the auto-park.
+ */
 class BluetoothReceiver : BroadcastReceiver() {
+    @SuppressLint("MissingPermission")
     override fun onReceive(ctx: Context, intent: Intent) {
-        if (intent.action != BluetoothDevice.ACTION_ACL_DISCONNECTED) return
-        val prefs = Prefs(ctx)
-        val target = prefs.carBtAddress ?: return
         val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= 33)
             intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
         else @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
-        if (device?.address.equals(target, ignoreCase = true)) {
-            AutoParkWorker.enqueue(ctx, "Bluetooth")
+        val addr = device?.address ?: return
+        val name = runCatching { device.name }.getOrNull() ?: addr
+        val prefs = Prefs(ctx)
+        val isCar = addr.equals(prefs.carBtAddress, ignoreCase = true)
+
+        val event = when (intent.action) {
+            BluetoothDevice.ACTION_ACL_CONNECTED -> "connected"
+            BluetoothDevice.ACTION_ACL_DISCONNECTED -> "disconnected"
+            BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED, BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> {
+                val profile = if (intent.action == BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED) "hands-free" else "audio"
+                when (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)) {
+                    BluetoothProfile.STATE_CONNECTED -> "$profile connected"
+                    BluetoothProfile.STATE_DISCONNECTED -> "$profile disconnected"
+                    else -> return
+                }
+            }
+            else -> return
         }
+        AutoLog.add(ctx, "Bluetooth $event: $name${if (isCar) " (your car)" else ""}")
+        if (isCar && event.endsWith("disconnected")) AutoParkWorker.enqueue(ctx, "Bluetooth")
     }
 }
 
@@ -60,6 +84,10 @@ class DriveTransitionReceiver : BroadcastReceiver() {
         val result = ActivityTransitionResult.extractResult(intent) ?: return
         val stoppedDriving = result.transitionEvents.any {
             it.activityType == DetectedActivity.IN_VEHICLE && it.transitionType == ActivityTransition.ACTIVITY_TRANSITION_EXIT
+        }
+        result.transitionEvents.forEach {
+            if (it.activityType == DetectedActivity.IN_VEHICLE)
+                AutoLog.add(ctx, if (it.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER) "Driving started" else "Driving stopped")
         }
         if (stoppedDriving) AutoParkWorker.enqueue(ctx, "driving detection")
     }
@@ -109,14 +137,21 @@ class AutoParkWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val ctx = applicationContext
         val source = inputData.getString("source") ?: "auto"
+        AutoLog.add(ctx, "Saving spot ($source)…")
+        val fine = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val bg = Build.VERSION.SDK_INT < 29 ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine || !bg) AutoLog.add(ctx, "⚠ Location permission: precise=${fine}, all-the-time=${bg}")
         val loc = freshLocation(ctx)
         if (loc == null) {
+            AutoLog.add(ctx, "✗ No location fix — spot not saved")
             Notifier.show(ctx, Notifier.CH_PARKED, 2001, "Couldn't save your parking spot",
                 "No location fix after $source. Open CurbAlert and tap Park here.")
             return Result.success()
         }
         val prefs = Prefs(ctx)
         prefs.car = CarSpot(loc.latitude, loc.longitude, System.currentTimeMillis())
+        AutoLog.add(ctx, "✓ Spot saved (±${loc.accuracy.toInt()} m)")
 
         val block = runCatching { NycRepository.blockInfo(loc.latitude, loc.longitude, includeRestrictions = false) }.getOrNull()
         val tf = DateTimeFormatter.ofPattern("h:mm a")
@@ -173,7 +208,7 @@ class AutoParkWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 .setInputData(workDataOf("source" to source))
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build()
-            WorkManager.getInstance(ctx).enqueueUniqueWork("auto-park", ExistingWorkPolicy.REPLACE, req)
+            WorkManager.getInstance(ctx).enqueueUniqueWork("auto-park", ExistingWorkPolicy.KEEP, req)
         }
     }
 }

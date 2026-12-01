@@ -34,7 +34,10 @@
         <!-- Phone disconnects from the car's Bluetooth -> save parking spot -->
         <receiver android:name=".auto.BluetoothReceiver" android:exported="true">
             <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+                <action android:name="android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED" />
+                <action android:name="android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
         <!-- Driving -> walking transition (Google activity recognition) -->

@@ -41,6 +41,59 @@ private fun pairedDevices(ctx: Context): List<Pair<String, String>> {
         .getOrDefault(emptyList()).sortedBy { it.first.lowercase() }
 }
 
+/** Checklist of everything auto-detect needs, a test button, and the recent activity log. */
+@Composable
+private fun AutoDetectStatus(prefs: Prefs, btName: String?, drive: Boolean) {
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(2000); tick++ } }
+    @Suppress("UNUSED_EXPRESSION") tick // re-read statuses every 2 s (e.g. after returning from Android settings)
+
+    val btPerm = Build.VERSION.SDK_INT < 31 || granted(ctx, Manifest.permission.BLUETOOTH_CONNECT)
+    val fine = granted(ctx, Manifest.permission.ACCESS_FINE_LOCATION)
+    val bg = hasBackgroundLocation(ctx)
+    val notif = androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+    val battery = ctx.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+
+    Text("Auto-detect checklist", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    @Composable fun row(ok: Boolean, text: String, fix: String? = null, onFix: (() -> Unit)? = null) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (ok) "✅" else "❌", Modifier.width(28.dp))
+            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            if (!ok && onFix != null) TextButton(onClick = onFix) { Text(fix ?: "Fix") }
+        }
+    }
+    val openAppSettings = {
+        ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+    }
+    row(btName != null || drive, if (btName != null) "Car chosen: $btName" else if (drive) "Driving detection on" else "Car Bluetooth chosen (above)")
+    if (btName != null) row(btPerm, "Nearby devices (Bluetooth) permission", "Open", openAppSettings)
+    row(fine, "Precise location", "Open", openAppSettings)
+    row(bg, "Location: Allow all the time", "Open", openAppSettings)
+    row(notif, "Notifications allowed", "Open", openAppSettings)
+    row(battery, "Battery: Unrestricted", "Open") {
+        ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    }
+
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = {
+            com.curbalert.app.auto.AutoLog.add(ctx, "Test started from Settings")
+            com.curbalert.app.auto.AutoParkWorker.enqueue(ctx, "test")
+        }) { Text("Test: save spot now") }
+        TextButton(onClick = { com.curbalert.app.auto.AutoLog.clear(ctx); tick++ }) { Text("Clear log") }
+    }
+    Text("The test runs the same steps as a real disconnect: background GPS fix → save spot → notification.",
+        style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+
+    Spacer(Modifier.height(8.dp))
+    Text("Recent activity", fontWeight = FontWeight.SemiBold)
+    val log = remember(tick) { com.curbalert.app.auto.AutoLog.read(ctx) }
+    if (log.isEmpty()) Text("Nothing yet. Connect to your car's Bluetooth — you should see a \"connected\" line here.",
+        style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+    log.take(25).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(prefs: Prefs, radius: Int, onRadius: (Int) -> Unit, onDismiss: () -> Unit) {
@@ -133,6 +186,9 @@ fun SettingsSheet(prefs: Prefs, radius: Int, onRadius: (Int) -> Unit, onDismiss:
                 }
             }
             note?.let { Spacer(Modifier.height(8.dp)); Text(it, color = Color(0xFFB3261E), style = MaterialTheme.typography.bodySmall) }
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            AutoDetectStatus(prefs, btName, drive)
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             Text("Borough: Queens (other boroughs coming)", style = MaterialTheme.typography.bodySmall, color = Color.Gray)

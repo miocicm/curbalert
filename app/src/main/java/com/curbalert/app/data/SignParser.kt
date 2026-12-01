@@ -66,7 +66,7 @@ object SignParser {
             val a = dayFromPrefix(thru.groupValues[1]); val b = dayFromPrefix(thru.groupValues[2])
             if (a != null && b != null) {
                 val out = mutableSetOf<DayOfWeek>()
-                var d = a
+                var d: DayOfWeek = a
                 while (true) { out += d; if (d == b) break; d = d.plus(1) }
                 return out
             }

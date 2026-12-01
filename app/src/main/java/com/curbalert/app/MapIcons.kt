@@ -55,7 +55,30 @@ object MapIcons {
         return dr to anchor
     }
 
-    /** Small red pin used for search results. */
+    /** Gold star marking a searched address. */
+    fun star(ctx: Context): Drawable {
+        val d = ctx.resources.displayMetrics.density
+        cache["star|$d"]?.let { return it }
+        val s = (36 * d).toInt()
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val path = android.graphics.Path()
+        val cx = s / 2f; val cy = s / 2f + 1 * d
+        val outer = s / 2f - 3 * d; val inner = outer * 0.45f
+        for (i in 0 until 10) {
+            val r = if (i % 2 == 0) outer else inner
+            val a = Math.toRadians(-90.0 + i * 36.0)
+            val x = cx + (r * Math.cos(a)).toFloat(); val y = cy + (r * Math.sin(a)).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000; style = Paint.Style.STROKE; strokeWidth = 5 * d })
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 3.5f * d; strokeJoin = Paint.Join.ROUND })
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFB300.toInt() })
+        return BitmapDrawable(ctx.resources, bmp).also { cache["star|$d"] = it }
+    }
+
+    /** Small red dot used for tapped spots. */
     fun searchPin(ctx: Context): Drawable {
         val d = ctx.resources.displayMetrics.density
         cache["search|$d"]?.let { return it }

@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +39,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -261,6 +266,11 @@ fun AppScreen() {
             }
         }
 
+        // ---------- Compass (shown while a street is selected; the map never rotates, so north is up) ----------
+        if (inspect != null && suggestions.isEmpty() && searchMsg == null) {
+            Compass(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 84.dp, end = 14.dp))
+        }
+
         // ---------- Bottom card: block inspector OR main controls ----------
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(10.dp)) {
             val ins = inspect
@@ -380,6 +390,35 @@ fun AppScreen() {
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+}
+
+@Composable
+private fun Compass(modifier: Modifier = Modifier) {
+    Box(modifier.size(84.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(84.dp)) {
+            val c = center; val r = size.minDimension / 2
+            drawCircle(Color(0xFFE0E0E0), radius = r - 2.dp.toPx(), style = Stroke(width = 1.5.dp.toPx()))
+            // tick marks for NE/SE/SW/NW
+            for (k in 0 until 8) {
+                val a = Math.toRadians(k * 45.0 - 90)
+                val len = if (k % 2 == 0) 0f else 5.dp.toPx()
+                if (len > 0) drawLine(Color(0xFFBDBDBD),
+                    Offset(c.x + ((r - 4.dp.toPx()) * Math.cos(a)).toFloat(), c.y + ((r - 4.dp.toPx()) * Math.sin(a)).toFloat()),
+                    Offset(c.x + ((r - 4.dp.toPx() - len) * Math.cos(a)).toFloat(), c.y + ((r - 4.dp.toPx() - len) * Math.sin(a)).toFloat()),
+                    strokeWidth = 1.5.dp.toPx())
+            }
+            val w = 7.dp.toPx(); val needle = r * 0.48f
+            val north = Path().apply { moveTo(c.x, c.y - needle); lineTo(c.x - w, c.y); lineTo(c.x + w, c.y); close() }
+            val south = Path().apply { moveTo(c.x, c.y + needle); lineTo(c.x - w, c.y); lineTo(c.x + w, c.y); close() }
+            drawPath(north, Color(0xFFD32F2F))
+            drawPath(south, Color(0xFF9E9E9E))
+            drawCircle(Color.White, radius = 2.5.dp.toPx(), center = c)
+        }
+        Text("N", Modifier.align(Alignment.TopCenter).padding(top = 3.dp), color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text("S", Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Text("W", Modifier.align(Alignment.CenterStart).padding(start = 5.dp), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Text("E", Modifier.align(Alignment.CenterEnd).padding(end = 6.dp), fontWeight = FontWeight.Bold, fontSize = 12.sp)
     }
 }
 
@@ -744,19 +783,16 @@ private fun CarMap(
         mv.overlays.clear()
         mv.overlays.addAll(keep)
 
-        // Block highlight: each curb in its color through the sign positions; closures in red.
+        // Block highlight: each curb drawn as its own line parallel to the street,
+        // pushed out to its side so the two colors never overlap. Closures in red.
         inspect?.block?.let { b ->
-            b.sides.forEachIndexed { i, s ->
-                val color = SIDE_COLORS[i % 2].toArgbInt()
-                if (s.signPoints.size >= 2) {
-                    mv.overlays.add(Polyline(mv).apply {
-                        setPoints(s.signPoints.map { GeoPoint(it.lat, it.lon) })
-                        outlinePaint.color = color; outlinePaint.strokeWidth = 14f
-                        outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
-                        setInfoWindow(null); setOnClickListener { _, _, _ -> false }
-                    })
-                }
-                s.signPoints.forEach { pt -> mv.overlays.add(dot(mv, pt, color, 3.0)) }
+            curbLines(b).forEach { (idx, pts) ->
+                mv.overlays.add(Polyline(mv).apply {
+                    setPoints(pts)
+                    outlinePaint.color = SIDE_COLORS[idx % 2].toArgbInt(); outlinePaint.strokeWidth = 10f
+                    outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    setInfoWindow(null); setOnClickListener { _, _, _ -> false }
+                })
             }
             b.closureLines.forEach { line ->
                 if (line.size >= 2) mv.overlays.add(Polyline(mv).apply {
@@ -772,7 +808,7 @@ private fun CarMap(
         inspect?.let { ins ->
             mv.overlays.add(Marker(mv).apply {
                 position = ins.point
-                icon = MapIcons.searchPin(ctx)
+                icon = if (ins.label != null) MapIcons.star(ctx) else MapIcons.searchPin(ctx)
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                 setInfoWindow(null)
                 setOnMarkerClickListener { _, _ -> true }
@@ -816,6 +852,38 @@ private fun CarMap(
         }
         mv.invalidate()
     })
+}
+
+/**
+ * One straight line per curb: fit the street's direction through all the block's broom signs,
+ * then draw each side parallel to it, offset toward that side. Returns (side index, points).
+ */
+private fun curbLines(b: BlockInfo, offsetM: Double = 7.0): List<Pair<Int, List<GeoPoint>>> {
+    val all = b.sides.flatMap { it.signPoints }
+    if (all.size < 2) return emptyList()
+    val lat0 = all.map { it.lat }.average(); val lon0 = all.map { it.lon }.average()
+    val kx = 111_320.0 * Math.cos(Math.toRadians(lat0)); val ky = 110_540.0
+    fun toXY(p: LatLon) = (p.lon - lon0) * kx to (p.lat - lat0) * ky
+    fun toGeo(x: Double, y: Double) = GeoPoint(lat0 + y / ky, lon0 + x / kx)
+    val pts = all.map(::toXY)
+    // Principal direction of the sign cloud = direction the street runs.
+    var sxx = 0.0; var syy = 0.0; var sxy = 0.0
+    pts.forEach { (x, y) -> sxx += x * x; syy += y * y; sxy += x * y }
+    var angle = 0.5 * Math.atan2(2 * sxy, sxx - syy)
+    if (sxx + syy < 25.0) angle = if (b.runsNorthSouth) Math.PI / 2 else 0.0 // signs too bunched up: fall back
+    val ux = Math.cos(angle); val uy = Math.sin(angle)      // along the street
+    var nx = -uy; var ny = ux                                // across the street
+    val proj = pts.map { (x, y) -> x * ux + y * uy }
+    val tMin = proj.min() - 5; val tMax = proj.max() + 5
+    return b.sides.mapIndexedNotNull { i, s ->
+        if (s.signPoints.isEmpty()) return@mapIndexedNotNull null
+        // Which way is "out" for this side: use the compass letter, else where its signs sit.
+        val want = when (s.side) { "E" -> 1.0 to 0.0; "W" -> -1.0 to 0.0; "N" -> 0.0 to 1.0; "S" -> 0.0 to -1.0; else -> null }
+        val dir = want?.let { (wx, wy) -> if (nx * wx + ny * wy >= 0) 1.0 else -1.0 }
+            ?: s.signPoints.map(::toXY).map { (x, y) -> x * nx + y * ny }.average().let { if (it >= 0) 1.0 else -1.0 }
+        val ox = nx * offsetM * dir; val oy = ny * offsetM * dir
+        i to listOf(toGeo(ux * tMin + ox, uy * tMin + oy), toGeo(ux * tMax + ox, uy * tMax + oy))
+    }
 }
 
 private fun dot(mv: MapView, p: LatLon, color: Int, radiusM: Double) = Polygon(mv).apply {

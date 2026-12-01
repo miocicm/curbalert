@@ -78,6 +78,19 @@ object MapIcons {
         return BitmapDrawable(ctx.resources, bmp).also { cache["star|$d"] = it }
     }
 
+    /** Google-style "you are here" blue dot. */
+    fun blueDot(ctx: Context): Drawable {
+        val d = ctx.resources.displayMetrics.density
+        cache["blue|$d"]?.let { return it }
+        val s = (30 * d).toInt()
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawCircle(s / 2f, s / 2f, s / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x331A73E8 })
+        c.drawCircle(s / 2f, s / 2f, 8 * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        c.drawCircle(s / 2f, s / 2f, 6 * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1A73E8.toInt() })
+        return BitmapDrawable(ctx.resources, bmp).also { cache["blue|$d"] = it }
+    }
+
     /** Small red dot used for tapped spots. */
     fun searchPin(ctx: Context): Drawable {
         val d = ctx.resources.displayMetrics.density

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -123,6 +124,8 @@ fun AppScreen() {
     var inspectJob by remember { mutableStateOf<Job?>(null) }
     var camera by remember { mutableStateOf<CameraRequest?>(null) }
     var focusedPlaceId by remember { mutableStateOf<String?>(null) }
+    var myLocation by remember { mutableStateOf<GeoPoint?>(null) }
+    var locating by remember { mutableStateOf(false) }
 
     var query by remember { mutableStateOf("") }
     var suggestions by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
@@ -208,7 +211,7 @@ fun AppScreen() {
     Box(Modifier.fillMaxSize()) {
         CarMap(
             car = car, radiusFeet = radius, places = places, focusedPlaceId = focusedPlaceId,
-            inspect = inspect, camera = camera,
+            inspect = inspect, camera = camera, myLocation = myLocation,
             onTap = { lat, lon -> keyboard?.hide(); suggestions = emptyList(); inspectAt(GeoPoint(lat, lon)) },
             onLongPress = { lat, lon -> longPress = GeoPoint(lat, lon) },
             onCarTap = { showDetails = true },
@@ -217,7 +220,8 @@ fun AppScreen() {
 
         // ---------- Search bar ----------
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(10.dp)) {
-            Card(elevation = CardDefaults.cardElevation(6.dp), shape = RoundedCornerShape(28.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+            Card(Modifier.weight(1f), elevation = CardDefaults.cardElevation(6.dp), shape = RoundedCornerShape(28.dp)) {
                 TextField(
                     value = query,
                     onValueChange = { query = it },
@@ -248,6 +252,30 @@ fun AppScreen() {
                         focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                     ),
                 )
+            }
+            Spacer(Modifier.width(8.dp))
+            // Current location
+            SmallFloatingActionButton(
+                onClick = {
+                    if (locating) return@SmallFloatingActionButton
+                    locating = true
+                    scope.launch {
+                        val loc = currentLocation(ctx)
+                        locating = false
+                        if (loc == null) error = "No GPS fix. Check that location is on and allowed for CurbAlert."
+                        else {
+                            val p = GeoPoint(loc.latitude, loc.longitude)
+                            myLocation = p
+                            goTo(p, 18.0)
+                        }
+                    }
+                },
+                containerColor = Color.White,
+                modifier = Modifier.size(52.dp),
+            ) {
+                if (locating) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Filled.LocationOn, "My location", tint = Color(0xFF1A73E8))
+            }
             }
             if (suggestions.isNotEmpty() || searchMsg != null) {
                 Spacer(Modifier.height(6.dp))
@@ -745,7 +773,7 @@ private class MapMemory { var lastCameraNonce = 0L; var lastFocused: String? = n
 @Composable
 private fun CarMap(
     car: CarSpot?, radiusFeet: Int, places: List<Place>, focusedPlaceId: String?,
-    inspect: Inspect?, camera: CameraRequest?,
+    inspect: Inspect?, camera: CameraRequest?, myLocation: GeoPoint?,
     onTap: (Double, Double) -> Unit, onLongPress: (Double, Double) -> Unit,
     onCarTap: () -> Unit, onPlaceTap: (Place) -> Unit,
 ) {
@@ -809,6 +837,16 @@ private fun CarMap(
             mv.overlays.add(Marker(mv).apply {
                 position = ins.point
                 icon = if (ins.label != null) MapIcons.star(ctx) else MapIcons.searchPin(ctx)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                setInfoWindow(null)
+                setOnMarkerClickListener { _, _ -> true }
+            })
+        }
+        // "You are here" blue dot (from the location button)
+        myLocation?.let { p ->
+            mv.overlays.add(Marker(mv).apply {
+                position = p
+                icon = MapIcons.blueDot(ctx)
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                 setInfoWindow(null)
                 setOnMarkerClickListener { _, _ -> true }

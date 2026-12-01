@@ -358,25 +358,28 @@ fun AppScreen() {
 
     // ---------- Settings ----------
     if (showSettings) {
-        var temp by remember { mutableFloatStateOf(radius.toFloat()) }
-        AlertDialog(
-            onDismissRequest = { showSettings = false },
-            title = { Text("Alert radius") },
-            text = {
-                Column {
-                    Text("Alert me about closures, film shoots and events within ${temp.toInt()} ft of my car.")
-                    Slider(value = temp, onValueChange = { temp = it }, valueRange = 100f..2000f, steps = 18)
-                    Text("Borough: Queens (more boroughs coming)", style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    radius = temp.toInt(); prefs.radiusFeet = radius
-                    showSettings = false; refresh(); CheckWorker.runNow(ctx)
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showSettings = false }) { Text("Cancel") } },
+        SettingsSheet(
+            prefs = prefs, radius = radius,
+            onRadius = { r -> if (r != radius) { radius = r; prefs.radiusFeet = r; refresh(); CheckWorker.runNow(ctx) } },
+            onDismiss = { showSettings = false },
         )
+    }
+
+    // Pick up a spot saved by auto-detect while the app was in the background.
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val saved = prefs.car
+                if (saved != null && saved != car) {
+                    car = saved; report = null
+                    camera = CameraRequest(GeoPoint(saved.lat, saved.lon), 18.0)
+                    refresh()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 }
 

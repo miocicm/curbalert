@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 object Notifier {
     const val CH_CLEANING = "cleaning"
     const val CH_CLOSURES = "closures"
+    const val CH_PARKED = "parked"
 
     fun createChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -26,6 +27,10 @@ object Notifier {
         nm.createNotificationChannel(
             NotificationChannel(CH_CLOSURES, "Closures & permits", NotificationManager.IMPORTANCE_HIGH)
                 .apply { description = "New street closures, film shoots and events near your car" },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_PARKED, "Parking auto-detected", NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = "Your spot was saved automatically (Bluetooth or driving detection)" },
         )
     }
 

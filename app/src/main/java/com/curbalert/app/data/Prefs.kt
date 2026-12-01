@@ -43,6 +43,20 @@ class Prefs(context: Context) {
         get() = sp.getString("cleaning_notified_for", null)
         set(v) = sp.edit().putString("cleaning_notified_for", v).apply()
 
+    /** Bluetooth MAC address of the car (auto-park when the phone disconnects from it). */
+    var carBtAddress: String?
+        get() = sp.getString("car_bt_addr", null)
+        set(v) = sp.edit().putString("car_bt_addr", v).apply()
+
+    var carBtName: String?
+        get() = sp.getString("car_bt_name", null)
+        set(v) = sp.edit().putString("car_bt_name", v).apply()
+
+    /** Auto-park when Android detects driving -> stopped/walking. */
+    var driveDetect: Boolean
+        get() = sp.getBoolean("drive_detect", false)
+        set(v) = sp.edit().putBoolean("drive_detect", v).apply()
+
     var lastCheckMillis: Long
         get() = sp.getLong("last_check", 0)
         set(v) = sp.edit().putLong("last_check", v).apply()

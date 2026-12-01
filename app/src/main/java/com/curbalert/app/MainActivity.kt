@@ -125,6 +125,8 @@ fun AppScreen() {
     var camera by remember { mutableStateOf<CameraRequest?>(null) }
     var focusedPlaceId by remember { mutableStateOf<String?>(null) }
     var myLocation by remember { mutableStateOf<GeoPoint?>(null) }
+    var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(60_000); clock = System.currentTimeMillis() } }
     var locating by remember { mutableStateOf(false) }
 
     var query by remember { mutableStateOf("") }
@@ -254,6 +256,17 @@ fun AppScreen() {
                 )
             }
             Spacer(Modifier.width(8.dp))
+            // Find my car
+            SmallFloatingActionButton(
+                onClick = {
+                    val c = car
+                    if (c == null) error = "No parking spot saved yet. Tap Park here, or long-press where you parked."
+                    else { inspect = null; goTo(GeoPoint(c.lat, c.lon), 18.0); showDetails = true }
+                },
+                containerColor = if (car != null) CAR_GREEN else Color(0xFFBDBDBD),
+                modifier = Modifier.size(52.dp),
+            ) { Text("🚗", fontSize = 22.sp) }
+            Spacer(Modifier.width(6.dp))
             // Current location
             SmallFloatingActionButton(
                 onClick = {
@@ -314,7 +327,7 @@ fun AppScreen() {
                     Column(Modifier.padding(14.dp)) {
                         Text(
                             if (car == null) "Tap any street to see its rules. Long-press to park or save a place."
-                            else summaryLine(report, reportLoading),
+                            else "⏱ Parked ${parkedFor(car!!.savedAtMillis, clock)}\n" + summaryLine(report, reportLoading),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         if (error != null) Text("⚠ $error", color = Color(0xFFB3261E), style = MaterialTheme.typography.bodySmall)
@@ -329,9 +342,6 @@ fun AppScreen() {
                                 }
                             }) { Text("Park here") }
                             OutlinedButton(contentPadding = pad, onClick = { showPlaces = true }) { Text("Places") }
-                            if (car != null) OutlinedButton(contentPadding = pad, onClick = {
-                                car?.let { goTo(GeoPoint(it.lat, it.lon)) }; showDetails = true
-                            }) { Text("My car") }
                             Spacer(Modifier.weight(1f))
                             IconButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, "Settings") }
                         }
@@ -390,7 +400,7 @@ fun AppScreen() {
     // ---------- Car details ----------
     if (showDetails && car != null) {
         ModalBottomSheet(onDismissRequest = { showDetails = false }) {
-            CarDetails(report, reportLoading, radius, onRefresh = { refresh() })
+            CarDetails(car!!, report, reportLoading, radius, onRefresh = { refresh() })
         }
     }
 
@@ -713,6 +723,19 @@ private fun summaryLine(r: SpotReport?, loading: Boolean): String {
     return cleaning + if (n > 0) "\n⚠ $n closure/permit${if (n > 1) "s" else ""} nearby" else "\nNo closures or permits nearby."
 }
 
+/** "2 days 5 hours", "3 hours 12 min", "just now". */
+fun parkedFor(sinceMillis: Long, now: Long = System.currentTimeMillis()): String {
+    val mins = ((now - sinceMillis) / 60_000).coerceAtLeast(0)
+    val days = mins / (60 * 24); val hours = (mins / 60) % 24; val m = mins % 60
+    fun plural(n: Long, w: String) = "$n $w${if (n == 1L) "" else "s"}"
+    return when {
+        mins < 1 -> "just now"
+        days > 0 -> plural(days, "day") + if (hours > 0) " " + plural(hours, "hour") else ""
+        hours > 0 -> plural(hours, "hour") + if (m > 0) " $m min" else ""
+        else -> "$m min"
+    }.let { if (it == "just now") it else "for $it" }
+}
+
 /** Next date (today included if the window hasn't started) this rule applies, skipping ASP holidays. */
 fun nextCleaning(rule: CleaningRule): LocalDate? {
     if (rule.days.isEmpty()) return null
@@ -727,13 +750,25 @@ fun nextCleaning(rule: CleaningRule): LocalDate? {
 }
 
 @Composable
-private fun CarDetails(r: SpotReport?, loading: Boolean, radius: Int, onRefresh: () -> Unit) {
+private fun CarDetails(car: CarSpot, r: SpotReport?, loading: Boolean, radius: Int, onRefresh: () -> Unit) {
+    // Re-render every 30 s so "parked for" stays current while the sheet is open.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("🚗 Your car", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 else TextButton(onClick = onRefresh) { Text("Refresh") }
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9)), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("⏱ Parked ${parkedFor(car.savedAtMillis, now)}", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = CAR_GREEN)
+                    Text("since " + java.time.Instant.ofEpochMilli(car.savedAtMillis)
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .format(DateTimeFormatter.ofPattern("EEE MMM d, h:mm a")),
+                        style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                }
             }
             val b = r?.block
             when {

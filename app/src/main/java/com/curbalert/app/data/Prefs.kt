@@ -57,6 +57,34 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("drive_detect", false)
         set(v) = sp.edit().putBoolean("drive_detect", v).apply()
 
+    // ---- Auto-detect confirmation state ----
+    /** A spot captured at a disconnect / stop, waiting to be confirmed (lat, lon, accuracy m, time, source). */
+    fun setCandidate(lat: Double, lon: Double, acc: Float, time: Long, source: String) = sp.edit()
+        .putLong("cand_lat", java.lang.Double.doubleToRawLongBits(lat))
+        .putLong("cand_lon", java.lang.Double.doubleToRawLongBits(lon))
+        .putFloat("cand_acc", acc).putLong("cand_time", time).putString("cand_src", source).apply()
+
+    data class Candidate(val lat: Double, val lon: Double, val acc: Float, val time: Long, val source: String)
+
+    val candidate: Candidate?
+        get() = if (!sp.contains("cand_time")) null else Candidate(
+            java.lang.Double.longBitsToDouble(sp.getLong("cand_lat", 0)),
+            java.lang.Double.longBitsToDouble(sp.getLong("cand_lon", 0)),
+            sp.getFloat("cand_acc", 0f), sp.getLong("cand_time", 0), sp.getString("cand_src", "auto") ?: "auto",
+        )
+
+    fun clearCandidate() = sp.edit().remove("cand_lat").remove("cand_lon").remove("cand_acc").remove("cand_time").remove("cand_src").apply()
+
+    /** Last time the phone (re)connected to the car's Bluetooth. */
+    var lastCarConnectMillis: Long
+        get() = sp.getLong("last_car_connect", 0)
+        set(v) = sp.edit().putLong("last_car_connect", v).apply()
+
+    /** Last time Android reported driving started. */
+    var lastDriveStartMillis: Long
+        get() = sp.getLong("last_drive_start", 0)
+        set(v) = sp.edit().putLong("last_drive_start", v).apply()
+
     var lastCheckMillis: Long
         get() = sp.getLong("last_check", 0)
         set(v) = sp.edit().putLong("last_check", v).apply()

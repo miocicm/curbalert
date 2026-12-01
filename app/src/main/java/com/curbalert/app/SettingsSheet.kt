@@ -140,7 +140,7 @@ fun SettingsSheet(prefs: Prefs, radius: Int, onRadius: (Int) -> Unit, onDismiss:
             // Bluetooth
             Text("🔵 Car Bluetooth", fontWeight = FontWeight.SemiBold)
             Text(
-                if (btName != null) "When your phone disconnects from \"$btName\", your spot is saved."
+                if (btName != null) "When your phone disconnects from \"$btName\" and doesn't reconnect within 1 minute, your spot is saved."
                 else "Pick your car's Bluetooth. When the phone disconnects (engine off), your spot is saved.",
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -160,7 +160,7 @@ fun SettingsSheet(prefs: Prefs, radius: Int, onRadius: (Int) -> Unit, onDismiss:
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("🚗 Driving detection", fontWeight = FontWeight.SemiBold)
-                    Text("For cars without Bluetooth: saves your spot when Android notices you stopped driving. Less precise than Bluetooth.",
+                    Text("For cars without Bluetooth: saves your spot when Android notices you stopped driving and you don't start again within 3 minutes. Ignored while a car Bluetooth is chosen.",
                         style = MaterialTheme.typography.bodyMedium)
                 }
                 Switch(checked = drive, onCheckedChange = { on ->

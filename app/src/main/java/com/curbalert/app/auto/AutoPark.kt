@@ -73,23 +73,45 @@ class BluetoothReceiver : BroadcastReceiver() {
             else -> return
         }
         AutoLog.add(ctx, "Bluetooth $event: $name${if (isCar) " (your car)" else ""}")
-        if (isCar && event.endsWith("disconnected")) AutoParkWorker.enqueue(ctx, "Bluetooth")
+        if (!isCar) return
+        if (event.endsWith("disconnected")) {
+            AutoParkWorker.enqueue(ctx, "Bluetooth")
+        } else {
+            prefs.lastCarConnectMillis = System.currentTimeMillis()
+            if (prefs.candidate != null) {
+                AutoLog.add(ctx, "Car reconnected — cancelled pending spot (not parked)")
+                prefs.clearCandidate()
+                ConfirmParkWorker.cancel(ctx)
+            }
+        }
     }
 }
 
 /** Driving ended (left IN_VEHICLE). */
 class DriveTransitionReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        if (!Prefs(ctx).driveDetect || !ActivityTransitionResult.hasResult(intent)) return
+        val prefs = Prefs(ctx)
+        if (!prefs.driveDetect || !ActivityTransitionResult.hasResult(intent)) return
         val result = ActivityTransitionResult.extractResult(intent) ?: return
-        val stoppedDriving = result.transitionEvents.any {
-            it.activityType == DetectedActivity.IN_VEHICLE && it.transitionType == ActivityTransition.ACTIVITY_TRANSITION_EXIT
+        for (e in result.transitionEvents) {
+            if (e.activityType != DetectedActivity.IN_VEHICLE) continue
+            if (e.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER) {
+                AutoLog.add(ctx, "Driving started")
+                prefs.lastDriveStartMillis = System.currentTimeMillis()
+                if (prefs.candidate?.source == "driving detection") {
+                    AutoLog.add(ctx, "Still driving — cancelled pending spot (was a stop, not parking)")
+                    prefs.clearCandidate()
+                    ConfirmParkWorker.cancel(ctx)
+                }
+            } else {
+                if (prefs.carBtAddress != null) {
+                    AutoLog.add(ctx, "Driving stopped — ignored (car Bluetooth is set; using that instead)")
+                } else {
+                    AutoLog.add(ctx, "Driving stopped")
+                    AutoParkWorker.enqueue(ctx, "driving detection")
+                }
+            }
         }
-        result.transitionEvents.forEach {
-            if (it.activityType == DetectedActivity.IN_VEHICLE)
-                AutoLog.add(ctx, if (it.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER) "Driving started" else "Driving stopped")
-        }
-        if (stoppedDriving) AutoParkWorker.enqueue(ctx, "driving detection")
     }
 }
 
@@ -150,9 +172,73 @@ class AutoParkWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             return Result.success()
         }
         val prefs = Prefs(ctx)
-        prefs.car = CarSpot(loc.latitude, loc.longitude, System.currentTimeMillis())
-        AutoLog.add(ctx, "✓ Spot saved (±${loc.accuracy.toInt()} m)")
+        val now = System.currentTimeMillis()
+        prefs.setCandidate(loc.latitude, loc.longitude, loc.accuracy, now, source)
+        if (source == "test") return commitCandidate(ctx)
+        val waitSec = if (source == "Bluetooth") 60L else 180L
+        AutoLog.add(ctx, "Possible parking spot captured (±${loc.accuracy.toInt()} m) — confirming in ${if (waitSec < 120) "$waitSec s" else "${waitSec / 60} min"}")
+        ConfirmParkWorker.schedule(ctx, waitSec)
+        return Result.success()
+    }
 
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        val n = NotificationCompat.Builder(applicationContext, Notifier.CH_PARKED)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("Saving parking spot…")
+            .build()
+        return ForegroundInfo(2002, n)
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun freshLocation(ctx: Context): Location? = AutoLocation.fresh(ctx)
+
+    companion object {
+        fun enqueue(ctx: Context, source: String) {
+            val req = OneTimeWorkRequestBuilder<AutoParkWorker>()
+                .setInputData(workDataOf("source" to source))
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork("auto-park", ExistingWorkPolicy.KEEP, req)
+        }
+    }
+}
+
+/** Runs after the waiting period: if the car didn't reconnect / driving didn't resume, the spot becomes the car's. */
+class ConfirmParkWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        val prefs = Prefs(ctx)
+        val c = prefs.candidate ?: return Result.success()
+        val reconnected = c.source == "Bluetooth" && prefs.lastCarConnectMillis > c.time
+        val resumed = c.source == "driving detection" && prefs.lastDriveStartMillis > c.time
+        if (reconnected || resumed) {
+            AutoLog.add(ctx, "Pending spot discarded (${if (reconnected) "car reconnected" else "driving resumed"})")
+            prefs.clearCandidate()
+            return Result.success()
+        }
+        return commitCandidate(ctx)
+    }
+
+    companion object {
+        fun schedule(ctx: Context, delaySec: Long) {
+            val req = OneTimeWorkRequestBuilder<ConfirmParkWorker>()
+                .setInitialDelay(delaySec, java.util.concurrent.TimeUnit.SECONDS).build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork("confirm-park", ExistingWorkPolicy.REPLACE, req)
+        }
+        fun cancel(ctx: Context) = WorkManager.getInstance(ctx).cancelUniqueWork("confirm-park")
+    }
+}
+
+/** Makes the pending candidate the car's spot, tells the user the block's rules, starts alert checks. */
+private suspend fun commitCandidate(ctx: Context): androidx.work.ListenableWorker.Result {
+    val prefs = Prefs(ctx)
+    val c = prefs.candidate ?: return androidx.work.ListenableWorker.Result.success()
+    prefs.clearCandidate()
+    prefs.car = CarSpot(c.lat, c.lon, c.time)
+    AutoLog.add(ctx, "✓ Spot saved (±${c.acc.toInt()} m)")
+    val source = c.source
+    val loc = object { val latitude = c.lat; val longitude = c.lon; val accuracy = c.acc }
+    run {
         val block = runCatching { NycRepository.blockInfo(loc.latitude, loc.longitude, includeRestrictions = false) }.getOrNull()
         val tf = DateTimeFormatter.ofPattern("h:mm a")
         val text = buildString {
@@ -172,19 +258,14 @@ class AutoParkWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         }
         Notifier.show(ctx, Notifier.CH_PARKED, 2001, "🚗 Parked ($source)", text)
         CheckWorker.runNow(ctx)
-        return Result.success()
     }
+    return androidx.work.ListenableWorker.Result.success()
+}
 
-    override suspend fun getForegroundInfo(): ForegroundInfo {
-        val n = NotificationCompat.Builder(applicationContext, Notifier.CH_PARKED)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("Saving parking spot…")
-            .build()
-        return ForegroundInfo(2002, n)
-    }
-
+object AutoLocation {
+    /** High-accuracy fix (up to 30 s), falling back to the cached position. */
     @SuppressLint("MissingPermission")
-    private suspend fun freshLocation(ctx: Context): Location? {
+    suspend fun fresh(ctx: Context): Location? {
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
         val fused = LocationServices.getFusedLocationProviderClient(ctx)
         val cts = CancellationTokenSource()
@@ -199,16 +280,6 @@ class AutoParkWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (fresh != null) return fresh
         return suspendCancellableCoroutine { cont ->
             fused.lastLocation.addOnSuccessListener { cont.resume(it) }.addOnFailureListener { cont.resume(null) }
-        }
-    }
-
-    companion object {
-        fun enqueue(ctx: Context, source: String) {
-            val req = OneTimeWorkRequestBuilder<AutoParkWorker>()
-                .setInputData(workDataOf("source" to source))
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .build()
-            WorkManager.getInstance(ctx).enqueueUniqueWork("auto-park", ExistingWorkPolicy.KEEP, req)
         }
     }
 }

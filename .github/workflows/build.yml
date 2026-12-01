@@ -23,11 +23,27 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
+      - name: Decode signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.CURBALERT_KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.CURBALERT_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing CURBALERT_KEYSTORE_B64 / CURBALERT_KEY_PASSWORD repository secrets. Refusing to publish an unsigned build."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > app/release.jks
+
       - name: Build
-        run: gradle :app:assembleDebug --no-daemon
+        env:
+          CURBALERT_KEY_PASSWORD: ${{ secrets.CURBALERT_KEY_PASSWORD }}
+          SOCRATA_APP_TOKEN: ${{ secrets.SOCRATA_APP_TOKEN }}
+        run: gradle :app:assembleRelease --no-daemon
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk CurbAlert.apk
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk CurbAlert.apk
+          rm -f app/release.jks
 
       # Publishes to a fixed "latest" release so the download link never changes:
       # https://github.com/<you>/curbalert/releases/latest/download/CurbAlert.apk

@@ -18,19 +18,27 @@ android {
     }
 
     signingConfigs {
-        // Fixed key committed to the repo so each new build installs over the
-        // previous one. Personal-use sideloading only; not for Play Store.
-        getByName("debug") {
-            storeFile = file("curbalert-debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        // Private key lives only in GitHub secrets (CURBALERT_KEYSTORE_B64 / CURBALERT_KEY_PASSWORD).
+        // The CI workflow decodes it to release.jks before building.
+        create("release") {
+            val ks = file("release.jks")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = System.getenv("CURBALERT_KEY_PASSWORD")
+                keyAlias = "curbalert"
+                keyPassword = System.getenv("CURBALERT_KEY_PASSWORD")
+            }
         }
     }
 
     buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+            buildConfigField("String", "SOCRATA_APP_TOKEN", "\"${System.getenv("SOCRATA_APP_TOKEN") ?: ""}\"")
+        }
         debug {
-            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "SOCRATA_APP_TOKEN", "\"${System.getenv("SOCRATA_APP_TOKEN") ?: ""}\"")
         }
     }
 
@@ -39,7 +47,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 
 dependencies {

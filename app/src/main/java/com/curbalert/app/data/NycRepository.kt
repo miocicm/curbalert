@@ -284,17 +284,19 @@ object NycRepository {
     // =====================================================================
 
     private fun events(nearby: Nearby): List<TempRestriction> {
-        val now = LocalDateTime.now().withNano(0)
-        val rows = Http.socrata(
+        val now = LocalDateTime.now()
+        val today = "${LocalDate.now()}T00:00:00" // day-level cutoff so the cached copy is reusable
+        val rows = Http.socrataCached(
             EVENTS, mapOf(
                 "\$select" to "event_id,event_name,event_type,event_agency,event_location,street_closure_type,start_date_time,end_date_time",
                 "\$where" to "(street_closure_type != 'N/A' OR event_agency = '${MOME.replace("'", "''")}') " +
                     "AND event_borough in (${enabledBoroughs.joinToString(",") { "'${it.displayName}'" }}) " +
-                    "AND end_date_time >= '$now'",
+                    "AND end_date_time >= '$today'",
                 "\$limit" to "5000",
             ),
+            maxAgeMinutes = 180,
         )
-        return rows.mapNotNull { row ->
+        return rows.filter { (ts(it, "end_date_time") ?: LocalDateTime.MAX) >= now }.mapNotNull { row ->
             val seg = matchingSegment(row.optString("event_location"), nearby) ?: return@mapNotNull null
             val isFilm = row.optString("event_agency") == MOME
             TempRestriction(
@@ -316,15 +318,17 @@ object NycRepository {
     // =====================================================================
 
     private fun film(nearby: Nearby): List<TempRestriction> {
-        val now = LocalDateTime.now().withNano(0)
-        val rows = Http.socrata(
+        val now = LocalDateTime.now()
+        val today = "${LocalDate.now()}T00:00:00"
+        val rows = Http.socrataCached(
             FILM, mapOf(
                 "\$select" to "eventid,category,subcategoryname,parkingheld,startdatetime,enddatetime",
-                "\$where" to "borough in (${enabledBoroughs.joinToString(",") { "'${it.displayName}'" }}) AND enddatetime >= '$now'",
+                "\$where" to "borough in (${enabledBoroughs.joinToString(",") { "'${it.displayName}'" }}) AND enddatetime >= '$today'",
                 "\$limit" to "2000",
             ),
+            maxAgeMinutes = 180,
         )
-        return rows.mapNotNull { row ->
+        return rows.filter { (ts(it, "enddatetime") ?: LocalDateTime.MAX) >= now }.mapNotNull { row ->
             val seg = matchingSegment(row.optString("parkingheld"), nearby) ?: return@mapNotNull null
             TempRestriction(
                 id = "fm:" + row.optString("eventid"),

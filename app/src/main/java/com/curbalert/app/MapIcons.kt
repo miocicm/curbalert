@@ -55,6 +55,26 @@ object MapIcons {
         return dr to anchor
     }
 
+    /** Colored pill with white text, used to label each curb on the map ("Wed 8:30–10 AM"). */
+    fun label(ctx: Context, text: String, color: Int): Drawable {
+        val d = ctx.resources.displayMetrics.density
+        val key = "label|$text|$color|$d"
+        cache[key]?.let { return it }
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 12f * d; typeface = Typeface.DEFAULT_BOLD; this.color = Color.WHITE; textAlign = Paint.Align.CENTER
+        }
+        val w = p.measureText(text) + 16 * d; val h = 22 * d
+        val bmp = Bitmap.createBitmap(w.toInt(), h.toInt(), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val r = android.graphics.RectF(1f, 1f, w - 1, h - 1)
+        c.drawRoundRect(r, h / 2, h / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE })
+        val inner = android.graphics.RectF(2.5f * d, 2.5f * d, w - 2.5f * d, h - 2.5f * d)
+        c.drawRoundRect(inner, h / 2, h / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+        val fm = p.fontMetrics
+        c.drawText(text, w / 2, h / 2 - (fm.ascent + fm.descent) / 2, p)
+        return BitmapDrawable(ctx.resources, bmp).also { cache[key] = it }
+    }
+
     /** Gold star marking a searched address. */
     fun star(ctx: Context): Drawable {
         val d = ctx.resources.displayMetrics.density

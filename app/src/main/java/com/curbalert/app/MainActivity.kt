@@ -34,11 +34,14 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -472,55 +475,202 @@ private fun Compass(modifier: Modifier = Modifier) {
 // Block inspector card + street diagram
 // =====================================================================
 
+// ---------- Verdicts: "can I park on this side, and until when?" ----------
+
+private enum class Level { OK, SOON, NOW }
+
+private data class Verdict(val level: Level, val text: String, val whenText: String)
+
+/** Compact time: 8:30 AM -> "8:30", 10:00 AM -> "10", with AM/PM only where it changes. */
+private fun compactRange(a: LocalTime, b: LocalTime): String {
+    fun hm(t: LocalTime) = if (t.minute == 0) "${(t.hour + 11) % 12 + 1}" else "${(t.hour + 11) % 12 + 1}:%02d".format(t.minute)
+    fun ap(t: LocalTime) = if (t.hour < 12) "AM" else "PM"
+    return if (ap(a) == ap(b)) "${hm(a)}–${hm(b)} ${ap(b)}" else "${hm(a)} ${ap(a)}–${hm(b)} ${ap(b)}"
+}
+
+private fun relative(from: java.time.LocalDateTime, to: java.time.LocalDateTime): String {
+    val mins = java.time.Duration.between(from, to).toMinutes()
+    return when {
+        mins < 60 -> "in $mins min"
+        mins < 6 * 60 -> "in ${mins / 60} hr${if (mins / 60 > 1) "s" else ""}"
+        to.toLocalDate() == from.toLocalDate() -> "today"
+        to.toLocalDate() == from.toLocalDate().plusDays(1) -> "tomorrow"
+        else -> "in ${java.time.temporal.ChronoUnit.DAYS.between(from.toLocalDate(), to.toLocalDate())} days"
+    }
+}
+
+/** Earliest upcoming (or current) cleaning window for one side. */
+private fun sideVerdict(s: SideRules?, now: java.time.LocalDateTime = java.time.LocalDateTime.now()): Verdict {
+    if (s == null || s.rules.isEmpty()) return Verdict(Level.OK, "No street cleaning", "")
+    var best: Pair<java.time.LocalDateTime, java.time.LocalDateTime>? = null
+    for (r in s.rules) {
+        val st = r.start ?: continue; val en = r.end ?: continue
+        for (i in 0..14) {
+            val d = now.toLocalDate().plusDays(i.toLong())
+            if (d.dayOfWeek !in r.days || AspCalendar.isSuspended(d)) continue
+            val ws = d.atTime(st); val we = d.atTime(en)
+            if (we <= now) continue
+            if (best == null || ws < best.first) best = ws to we
+            break
+        }
+    }
+    val b = best ?: return Verdict(Level.OK, s.rules.first().signText.take(60), "see sign")
+    return when {
+        b.first <= now -> Verdict(Level.NOW, "No parking until ${b.second.format(TF)}", "cleaning now")
+        java.time.Duration.between(now, b.first).toHours() < 24 ->
+            Verdict(Level.SOON, "OK until ${b.first.format(DateTimeFormatter.ofPattern("EEE h:mm a"))}", relative(now, b.first))
+        else -> Verdict(Level.OK, "OK until ${b.first.format(DateTimeFormatter.ofPattern("EEE h:mm a"))}", relative(now, b.first))
+    }
+}
+
+/** Sides to show for this block, in reading order (W→E or N→S), including sides with no cleaning. */
+private fun displaySides(b: BlockInfo): List<Pair<String, SideRules?>> =
+    (if (b.runsNorthSouth) listOf("W", "E") else listOf("N", "S")).map { l -> l to b.sides.firstOrNull { it.side == l } }
+        .let { pairs -> if (pairs.all { it.second == null } && b.sides.isNotEmpty()) b.sides.map { it.side to it } else pairs }
+
+private fun sideColor(b: BlockInfo, letter: String): Color {
+    val i = b.sides.indexOfFirst { it.side == letter }
+    return if (i >= 0) SIDE_COLORS[i % 2] else Color(0xFFBDBDBD)
+}
+
+/** Short label for a curb, used on the map: "Wed 8:30–10 AM". */
+fun curbLabel(s: SideRules): String {
+    val r = s.rules.firstOrNull() ?: return ""
+    val days = r.days.sortedBy { it.value }.joinToString("/") { it.name.take(3).lowercase().replaceFirstChar { c -> c.uppercase() } }
+    val time = if (r.start != null && r.end != null) compactRange(r.start, r.end) else ""
+    return listOf(days, time).filter { it.isNotBlank() }.joinToString(" ") + if (s.rules.size > 1) " +${s.rules.size - 1}" else ""
+}
+
+private fun activeClosure(b: BlockInfo, now: java.time.LocalDateTime = java.time.LocalDateTime.now()) =
+    b.restrictions.firstOrNull { (it.start ?: java.time.LocalDateTime.MIN) <= now && (it.end ?: java.time.LocalDateTime.MAX) >= now }
+
+@Composable
+private fun StatusChip(b: BlockInfo) {
+    val verdicts = displaySides(b).map { sideVerdict(it.second) }
+    val (bg, fg, text) = when {
+        activeClosure(b) != null -> Triple(Color(0xFFFDECEA), Color(0xFFB3261E), "Street work permit active")
+        verdicts.isNotEmpty() && verdicts.all { it.level == Level.NOW } -> Triple(Color(0xFFFDECEA), Color(0xFFB3261E), "No parking now")
+        verdicts.any { it.level == Level.NOW } -> Triple(Color(0xFFFFF3E0), Color(0xFF8A4B00), "Cleaning now on one side")
+        verdicts.any { it.level == Level.SOON } -> Triple(Color(0xFFFFF3E0), Color(0xFF8A4B00), "Cleaning within 24 hrs")
+        b.sides.isEmpty() -> Triple(Color(0xFFE8F5E9), Color(0xFF1B5E20), "No street cleaning")
+        else -> Triple(Color(0xFFE8F5E9), Color(0xFF1B5E20), "OK to park now")
+    }
+    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(bg).padding(horizontal = 10.dp, vertical = 4.dp)) {
+        Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun VerdictRows(b: BlockInfo) {
+    displaySides(b).forEach { (letter, side) ->
+        val v = sideVerdict(side)
+        HorizontalDivider(color = Color(0x14000000))
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(12.dp).clip(CircleShape).background(sideColor(b, letter)))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${NycRepository.sideName(letter)?.replaceFirstChar { it.uppercase() } ?: letter} side",
+                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                )
+                Text(
+                    v.text, fontSize = 14.sp,
+                    color = when (v.level) { Level.NOW -> Color(0xFFB3261E); Level.SOON -> Color(0xFF8A4B00); else -> Color(0xFF424242) },
+                )
+            }
+            if (v.whenText.isNotBlank()) Text(v.whenText, fontSize = 12.sp, color = Color.Gray)
+        }
+    }
+}
+
 @Composable
 private fun BlockCard(ins: Inspect, onClose: () -> Unit, onPark: () -> Unit, onSave: () -> Unit) {
-    Card(elevation = CardDefaults.cardElevation(8.dp)) {
-        Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(14.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
+    var expanded by remember(ins.point) { mutableStateOf(false) }
+    var closureOpen by remember(ins.point) { mutableStateOf(false) }
+    val dragModifier = Modifier.pointerInput(Unit) {
+        var total = 0f
+        detectVerticalDragGestures(
+            onDragStart = { total = 0f },
+            onVerticalDrag = { _, dy -> total += dy },
+            onDragEnd = { if (total < -40) expanded = true else if (total > 40) { if (expanded) expanded = false else onClose() } },
+        )
+    }
+    Card(elevation = CardDefaults.cardElevation(8.dp), shape = RoundedCornerShape(18.dp)) {
+        Column(
+            Modifier.heightIn(max = if (expanded) 560.dp else 340.dp)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 12.dp),
+        ) {
+            // drag handle (tap to toggle)
+            Box(Modifier.fillMaxWidth().then(dragModifier).clickable { expanded = !expanded }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x33000000)))
+            }
+            // header: street + small action icons (also draggable)
+            Row(Modifier.then(dragModifier), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    ins.label?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color.Gray) }
                     val b = ins.block
                     Text(
-                        when {
-                            ins.loading -> "Checking this block…"
-                            b != null -> b.street
-                            else -> "No street signs here"
-                        },
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                        when { ins.loading -> "Checking this block…"; b != null -> b.street; else -> "No street signs here" },
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     )
-                    if (b != null) Text("between ${b.fromStreet} and ${b.toStreet}", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        b?.let { "${it.fromStreet} – ${it.toStreet}" } ?: ins.label ?: "",
+                        fontSize = 13.sp, color = Color.Gray, maxLines = 1,
+                    )
                 }
+                IconButton(onClick = onPark) { Text("🚗", fontSize = 20.sp) }
+                IconButton(onClick = onSave) { Icon(Icons.Filled.Star, "Save as place", tint = Color(0xFFFFB300)) }
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
             }
             if (ins.loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
             ins.error?.let { Text("⚠ $it", color = Color(0xFFB3261E)) }
             if (!ins.loading && ins.block == null && ins.error == null) {
-                Text("Tap directly on a street, closer to the curb.", style = MaterialTheme.typography.bodyMedium)
+                Text("Tap right on a street, mid-block near the curb.", style = MaterialTheme.typography.bodyMedium)
             }
             ins.block?.let { b ->
-                Spacer(Modifier.height(10.dp))
-                StreetDiagram(b)
-                Spacer(Modifier.height(10.dp))
-                if (b.sides.isEmpty()) {
-                    Text("✅ No street cleaning on this block", fontWeight = FontWeight.SemiBold)
-                } else {
-                    b.sides.forEachIndexed { i, s -> SideRow(s, SIDE_COLORS[i % 2]) }
-                    val missing = listOf("N", "S", "E", "W")
-                        .filter { (if (b.runsNorthSouth) it in "EW" else it in "NS") && b.sides.none { s -> s.side == it } }
-                    missing.forEach { Text("✅ ${NycRepository.sideName(it)?.replaceFirstChar { c -> c.uppercase() }} side: no street cleaning", style = MaterialTheme.typography.bodyMedium) }
+                Spacer(Modifier.height(6.dp))
+                StatusChip(b)
+                Spacer(Modifier.height(6.dp))
+                VerdictRows(b)
+                // closure line only when there is one
+                if (b.restrictions.isNotEmpty()) {
+                    val first = activeClosure(b) ?: b.restrictions.first()
+                    val active = activeClosure(b) != null
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFFFDECEA))
+                            .clickable { closureOpen = !closureOpen }.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("🚧", fontSize = 14.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            (if (active) "${first.kind.label} until " else "${first.kind.label} from ${first.start?.format(DF) ?: "?"} to ") +
+                                (first.end?.format(DF) ?: "?") + if (b.restrictions.size > 1) "  (+${b.restrictions.size - 1} more)" else "",
+                            color = Color(0xFFB3261E), fontSize = 13.sp, modifier = Modifier.weight(1f),
+                        )
+                        Text(if (closureOpen) "▲" else "▼", color = Color(0xFFB3261E), fontSize = 11.sp)
+                    }
+                    if (closureOpen) b.restrictions.forEach { RestrictionRow(it) }
                 }
-                Spacer(Modifier.height(10.dp))
-                if (b.restrictions.isEmpty()) {
-                    Text("No planned closures or permits on this block.", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    Text("🚧 Planned on this block", fontWeight = FontWeight.Bold, color = CLOSURE_RED)
-                    b.restrictions.forEach { RestrictionRow(it) }
+                // more details (swipe up / tap)
+                TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp)) {
+                    Text(if (expanded) "Less" else "More details", fontSize = 13.sp)
                 }
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onPark) { Text("Park here") }
-                OutlinedButton(onClick = onSave) { Text("Save as place") }
+                if (expanded) {
+                    StreetDiagram(b)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Posted signs", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    b.sides.forEach { s ->
+                        s.rules.forEach { r ->
+                            Text(
+                                "${NycRepository.sideName(s.side)?.replaceFirstChar { it.uppercase() }} side: ${r.signText}",
+                                fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (b.sides.isEmpty()) Text("No broom (street cleaning) signs on this block.", fontSize = 12.sp, color = Color.Gray)
+                    ins.label?.let { Spacer(Modifier.height(6.dp)); Text("Searched: $it", fontSize = 12.sp, color = Color.Gray) }
+                }
             }
         }
     }
@@ -783,12 +933,13 @@ private fun CarDetails(car: CarSpot, r: SpotReport?, loading: Boolean, radius: I
                 r == null -> Text("Loading…")
                 b == null -> Text("No street signs found right next to the car. Check the posted signs.")
                 else -> {
-                    Text("${b.street}, between ${b.fromStreet} and ${b.toStreet}", style = MaterialTheme.typography.bodyMedium)
+                    Text("${b.street}, ${b.fromStreet} – ${b.toStreet}", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    StatusChip(b)
+                    Spacer(Modifier.height(4.dp))
+                    VerdictRows(b)
                     Spacer(Modifier.height(10.dp))
                     StreetDiagram(b)
-                    Spacer(Modifier.height(8.dp))
-                    if (b.sides.isEmpty()) Text("✅ No street cleaning on this block", fontWeight = FontWeight.SemiBold)
-                    else b.sides.forEachIndexed { i, s -> SideRow(s, SIDE_COLORS[i % 2]) }
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -858,6 +1009,21 @@ private fun CarMap(
         // pushed out to its side so the two colors never overlap. Closures in red.
         inspect?.block?.let { b ->
             curbLines(b).forEach { (idx, pts) ->
+                // label pill a bit outside the curb line, at its middle
+                val side = b.sides[idx]
+                val label = curbLabel(side)
+                if (label.isNotBlank() && pts.size == 2) {
+                    val mid = GeoPoint((pts[0].latitude + pts[1].latitude) / 2, (pts[0].longitude + pts[1].longitude) / 2)
+                    labelPoint(b, idx, mid)?.let { lp ->
+                        mv.overlays.add(Marker(mv).apply {
+                            position = lp
+                            icon = MapIcons.label(ctx, label, SIDE_COLORS[idx % 2].toArgbInt())
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            setInfoWindow(null)
+                            setOnMarkerClickListener { _, _ -> false }
+                        })
+                    }
+                }
                 mv.overlays.add(Polyline(mv).apply {
                     setPoints(pts)
                     outlinePaint.color = SIDE_COLORS[idx % 2].toArgbInt(); outlinePaint.strokeWidth = 10f
@@ -933,6 +1099,16 @@ private fun CarMap(
         }
         mv.invalidate()
     })
+}
+
+/** Push the curb label further out from the street than the line itself, so it doesn't cover it. */
+private fun labelPoint(b: BlockInfo, idx: Int, mid: GeoPoint): GeoPoint? {
+    val lines = curbLines(b, offsetM = 7.0)
+    val far = curbLines(b, offsetM = 20.0)
+    val near = lines.firstOrNull { it.first == idx }?.second ?: return null
+    val out = far.firstOrNull { it.first == idx }?.second ?: return null
+    val dLat = (out[0].latitude - near[0].latitude); val dLon = (out[0].longitude - near[0].longitude)
+    return GeoPoint(mid.latitude + dLat, mid.longitude + dLon)
 }
 
 /**

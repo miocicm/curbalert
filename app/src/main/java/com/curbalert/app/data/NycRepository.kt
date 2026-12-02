@@ -139,7 +139,7 @@ object NycRepository {
                     },
                 )
             }
-            .sortedBy { "NSEW".indexOf(it.side.firstOrNull() ?: 'Z') }
+            .sortedBy { "NSWE".indexOf(it.side.firstOrNull() ?: 'Z') }
 
         // 4) Which way does the street run? Signs on E/W curbs mean a north–south street.
         val sideLetters = signs.map { it.side }.toSet()

@@ -19,7 +19,25 @@ Not built yet. Parked until testing of the current version is done.
 - Possible extension: scan a parking *ticket* (summons) to log violation, date, amount and payment deadline.
 - Cost: $0. Estimate: ~1 day after #1.
 
+## Ideas to make it stand out
+
+### Driving / parking achievements (gaming-style)
+- Unlockable badges with a pop-up when earned, plus an achievements screen showing locked and unlocked ones.
+- Example ideas (to refine): moved the car before street cleaning X times in a row, a month with no tickets, first spot saved, parked in all five boroughs, auto-detect used 100 times.
+- Everything is tracked on the phone; no account or server needed. Cost: $0.
+
+### Map skins
+- Let the user pick a map look in settings (e.g. light, dark/night, high-contrast, retro).
+- The app uses osmdroid, so skins can be done with color filters on the existing map (free, on-device) or by switching to other tile providers (check each one's free-use limits).
+- Cost: $0 with color filters.
+
 ## Later / when needed
+- **iPhone (iOS) version — revisit at release:** native rewrite in Swift (the data/rules logic ports over; UI and phone-specific parts are new).
+  - Build: needs macOS/Xcode — GitHub Actions macOS runners can do it (fewer free minutes on private repos).
+  - Install: no APK-style sideloading. Free Apple ID = reinstall every 7 days; Apple Developer account (~$99/yr) for TestFlight/App Store.
+  - Auto-detect: iOS limits background Bluetooth car detection; likely switch to motion-based "drive ended" detection (Core Motion).
+  - Notifications: scheduled local alerts work fine on iOS.
+  - Option: move data/rules logic to Kotlin Multiplatform beforehand so both apps share it.
 - **Other boroughs:** flip on Manhattan, Brooklyn, Bronx, Staten Island (code already supports it; needs testing on each).
 - **Long Island:** would need different data sources (NYC Open Data only covers the five boroughs).
 - **Map tiles at scale:** if the app gets many users (thousands), switch from OpenStreetMap's free tile servers to a paid provider (~$20–80/month) to comply with OSM's tile usage policy.

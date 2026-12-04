@@ -20,6 +20,12 @@ Not built yet. Parked until testing of the current version is done.
 - Cost: $0. Estimate: ~1 day after #1.
 
 ## Later / when needed
+- **iPhone (iOS) version — revisit at release:** native rewrite in Swift (the data/rules logic ports over; UI and phone-specific parts are new).
+  - Build: needs macOS/Xcode — GitHub Actions macOS runners can do it (fewer free minutes on private repos).
+  - Install: no APK-style sideloading. Free Apple ID = reinstall every 7 days; Apple Developer account (~$99/yr) for TestFlight/App Store.
+  - Auto-detect: iOS limits background Bluetooth car detection; likely switch to motion-based "drive ended" detection (Core Motion).
+  - Notifications: scheduled local alerts work fine on iOS.
+  - Option: move data/rules logic to Kotlin Multiplatform beforehand so both apps share it.
 - **Other boroughs:** flip on Manhattan, Brooklyn, Bronx, Staten Island (code already supports it; needs testing on each).
 - **Long Island:** would need different data sources (NYC Open Data only covers the five boroughs).
 - **Map tiles at scale:** if the app gets many users (thousands), switch from OpenStreetMap's free tile servers to a paid provider (~$20–80/month) to comply with OSM's tile usage policy.

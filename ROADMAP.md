@@ -19,6 +19,18 @@ Not built yet. Parked until testing of the current version is done.
 - Possible extension: scan a parking *ticket* (summons) to log violation, date, amount and payment deadline.
 - Cost: $0. Estimate: ~1 day after #1.
 
+## Ideas to make it stand out
+
+### Driving / parking achievements (gaming-style)
+- Unlockable badges with a pop-up when earned, plus an achievements screen showing locked and unlocked ones.
+- Example ideas (to refine): moved the car before street cleaning X times in a row, a month with no tickets, first spot saved, parked in all five boroughs, auto-detect used 100 times.
+- Everything is tracked on the phone; no account or server needed. Cost: $0.
+
+### Map skins
+- Let the user pick a map look in settings (e.g. light, dark/night, high-contrast, retro).
+- The app uses osmdroid, so skins can be done with color filters on the existing map (free, on-device) or by switching to other tile providers (check each one's free-use limits).
+- Cost: $0 with color filters.
+
 ## Later / when needed
 - **iPhone (iOS) version — revisit at release:** native rewrite in Swift (the data/rules logic ports over; UI and phone-specific parts are new).
   - Build: needs macOS/Xcode — GitHub Actions macOS runners can do it (fewer free minutes on private repos).
